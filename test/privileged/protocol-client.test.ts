@@ -12,6 +12,9 @@ let counter = 0
 
 function tempSocket(): string {
   counter++
+  // The helper listens on a named pipe on Windows, as `sessionSocketPath` does.
+  if (process.platform === 'win32')
+    return `\\\\.\\pipe\\uhrp-test-${process.pid}-${counter}`
   return join(tmpdir(), `uhrp-test-${process.pid}-${counter}.sock`)
 }
 

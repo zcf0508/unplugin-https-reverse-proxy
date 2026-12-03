@@ -215,7 +215,11 @@ export async function startHelper(options: HelperBootstrapOptions): Promise<Runn
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
-    server.listen(socketPath, () => resolve())
+    // On Windows the pipe gets the elevated token's default ACL, which leaves
+    // the non-elevated dev server read-only access, so `connect()` fails with
+    // EPERM. The token handshake is what authenticates a client there.
+    const shareWithUser = process.platform === 'win32'
+    server.listen({ path: socketPath, readableAll: shareWithUser, writableAll: shareWithUser }, () => resolve())
   })
 
   // A helper nobody ever connects to is as useless as one whose clients left:
@@ -225,12 +229,11 @@ export async function startHelper(options: HelperBootstrapOptions): Promise<Runn
   try {
     // The client is not root: hand the socket back to the developer and keep it
     // private to them. Without the chown, `connect()` fails with EACCES and the
-    // client only sees a silent retry loop.
-    if (typeof options.ownerUid === 'number') {
-      chownSync(socketPath, options.ownerUid, options.ownerGid ?? options.ownerUid)
-      chmodSync(socketPath, 0o600)
-    }
-    else {
+    // client only sees a silent retry loop. Named pipes have no file mode; their
+    // access was set at listen time.
+    if (process.platform !== 'win32') {
+      if (typeof options.ownerUid === 'number')
+        chownSync(socketPath, options.ownerUid, options.ownerGid ?? options.ownerUid)
       chmodSync(socketPath, 0o600)
     }
   }

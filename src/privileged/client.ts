@@ -129,7 +129,7 @@ export async function connectClient(options: ConnectOptions): Promise<Privileged
       // A permission or protocol error will not resolve by waiting, and
       // retrying hides the real cause behind a silent hang.
       const code = (lastError as NodeJS.ErrnoException).code
-      if (code === 'EACCES' || lastError instanceof HelperConnectionError)
+      if (code === 'EACCES' || code === 'EPERM' || lastError instanceof HelperConnectionError)
         throw lastError
 
       await new Promise(resolve => setTimeout(resolve, retryIntervalMs))
