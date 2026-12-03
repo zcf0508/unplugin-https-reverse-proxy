@@ -219,14 +219,14 @@ export default defineNuxtConfig({
 })
 ```
 
-**!important:** You need to update the `nuxt dev` script by adding `--fork=false` to enable host restoration.
+**!important:** You need to update the `nuxt dev` script by adding `--fork=false` to enable host restoration, and `--no-tui` so you can type the administrator password when the proxy asks for it.
 
 ```json
 // package.json
 
 {
   "scripts": {
-    "dev": "nuxt dev --fork=false"
+    "dev": "nuxt dev --fork=false --no-tui"
   }
 }
 ```
