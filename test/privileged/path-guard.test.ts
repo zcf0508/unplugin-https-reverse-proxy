@@ -10,6 +10,8 @@ import { checkPrivilegedPath, describeRejection } from '../../src/privileged/pat
  * can rewrite would turn that into a local privilege gain.
  */
 describe('checkPrivilegedPath', () => {
+  // Windows has no owner or mode bits for these checks to read.
+  const posixOnly = process.platform === 'win32'
   let dir: string
 
   beforeEach(() => {
@@ -28,7 +30,7 @@ describe('checkPrivilegedPath', () => {
     expect(checkPrivilegedPath(file, { label: 'Caddy binary', ownerUid: process.getuid?.() })).toBeUndefined()
   })
 
-  it('rejects a group-writable file', () => {
+  it.skipIf(posixOnly)('rejects a group-writable file', () => {
     const file = join(dir, 'caddy')
     writeFileSync(file, '#!/bin/sh\n')
     chmodSync(file, 0o770)
@@ -39,7 +41,7 @@ describe('checkPrivilegedPath', () => {
     expect(describeRejection(rejection!)).toContain('Remove group and world write access manually')
   })
 
-  it('rejects a world-writable file', () => {
+  it.skipIf(posixOnly)('rejects a world-writable file', () => {
     const file = join(dir, 'caddy')
     writeFileSync(file, '#!/bin/sh\n')
     chmodSync(file, 0o757)
@@ -69,7 +71,7 @@ describe('checkPrivilegedPath', () => {
     expect(describeRejection(rejection!)).toContain('Check that this path exists and that you can access its parent directories')
   })
 
-  it('rejects a file owned by someone else', () => {
+  it.skipIf(posixOnly)('rejects a file owned by someone else', () => {
     const file = join(dir, 'caddy')
     writeFileSync(file, '#!/bin/sh\n')
     chmodSync(file, 0o700)

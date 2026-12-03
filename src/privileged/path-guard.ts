@@ -1,5 +1,6 @@
 import type { Stats } from 'node:fs'
 import { lstatSync } from 'node:fs'
+import process from 'node:process'
 
 /**
  * Why a path is refused before the helper runs it.
@@ -70,6 +71,12 @@ export function checkPrivilegedPath(
       guidance: 'Provide a regular file or directory at this path manually.',
     }
   }
+
+  // Windows has no uid or mode bits: Node reports uid 0 and mode 666 for every
+  // writable path, so these checks would refuse everything. Access there is
+  // decided by ACLs, and the runtime directory is the per-user `%TEMP%`.
+  if (process.platform === 'win32')
+    return undefined
 
   const allowedOwner = stats.uid === 0 || (options.ownerUid !== undefined && stats.uid === options.ownerUid)
   if (!allowedOwner) {
