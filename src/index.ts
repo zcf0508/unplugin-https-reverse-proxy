@@ -125,6 +125,11 @@ export const unpluginFactory: UnpluginFactory<Options> = options => ({
 
       const _printUrls = server.printUrls.bind(server)
 
+      // Hosts like Nuxt run Vite in middleware mode and never call
+      // `printUrls`, so the proxy would silently never start.
+      if (server.config.server.middlewareMode)
+        consola.warn('Vite runs in middleware mode, so the reverse proxy cannot start from the Vite plugin. In Nuxt, add `unplugin-https-reverse-proxy/nuxt` to `modules` instead.')
+
       let source = `localhost:${config.server.port || 5173}`
       const url = server.resolvedUrls?.local[0]
       if (url) {
