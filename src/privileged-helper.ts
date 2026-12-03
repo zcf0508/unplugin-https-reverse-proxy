@@ -1,3 +1,6 @@
+import { writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, resolve } from 'node:path'
 import process from 'node:process'
 import { startHelper } from './privileged/bootstrap'
 
@@ -119,5 +122,28 @@ async function main(): Promise<void> {
 
 main().catch((error: Error) => {
   process.stderr.write(`[uhrp-helper] fatal: ${error.message}\n`)
+  const errorFile = errorFileFrom(process.argv.slice(2))
+  if (errorFile) {
+    try {
+      writeFileSync(errorFile, error.message, { flag: 'wx' })
+    }
+    catch {}
+  }
   process.exit(1)
 })
+
+/**
+ * Where to leave the fatal error for the client on Windows, where the elevated
+ * helper has no stdio the client can read.
+ *
+ * The path comes from an unprivileged process, so only a new file with the
+ * expected name directly in this user's temp directory is accepted; it must
+ * not become a way to write files elsewhere as administrator.
+ */
+function errorFileFrom(argv: string[]): string | undefined {
+  const index = argv.indexOf('--error-file')
+  const path = index >= 0 ? argv[index + 1] : undefined
+  if (!path || !/^uhrp-helper-[0-9a-f]+\.log$/.test(basename(path)))
+    return undefined
+  return resolve(dirname(path)) === resolve(tmpdir()) ? path : undefined
+}

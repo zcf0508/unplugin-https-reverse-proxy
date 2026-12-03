@@ -2,7 +2,9 @@ import type { Buffer } from 'node:buffer'
 import type { PrivilegedClient } from './client'
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { platform } from 'node:os'
+import { readFileSync, rmSync } from 'node:fs'
+import { platform, tmpdir } from 'node:os'
+import { join } from 'node:path'
 import process from 'node:process'
 import { collectForwardedEnv, connectClient } from './client'
 import { spawnElevatedOnWindows } from './windows-elevation'
@@ -257,12 +259,23 @@ export async function startPrivilegedHelper(options: LaunchOptions): Promise<Pri
   ]
 
   let child: ReturnType<typeof spawn> | undefined
+  let helperExited: { promise: Promise<never>, stop: () => void } | undefined
 
   if (!direct && platform() === 'win32') {
     // UAC: the elevated helper is a separate process and cannot inherit stdio,
     // so it reports through the named pipe instead. The user's environment is
     // recovered by the helper from its own process env, which Windows keeps.
-    await spawnElevatedOnWindows({ file: helperEntry, args: childArgv, cwd: process.cwd() })
+    // A helper that dies before listening leaves its error in this file.
+    const errorFile = join(tmpdir(), `uhrp-helper-${randomBytes(6).toString('hex')}.log`)
+    const elevated = await spawnElevatedOnWindows({
+      file: helperEntry,
+      args: [...childArgv, '--error-file', errorFile],
+      cwd: process.cwd(),
+    })
+    if (!elevated.ok)
+      throw elevated.denied ? new PrivilegeDeniedError(elevated.message) : new Error(elevated.message)
+    if (elevated.pid !== undefined)
+      helperExited = watchWindowsHelper(elevated.pid, errorFile)
   }
   else {
     const command = direct ? helperEntry : sudoCommand
@@ -311,7 +324,10 @@ export async function startPrivilegedHelper(options: LaunchOptions): Promise<Pri
   }
 
   try {
-    const client = await connectClient({ socketPath, token, timeoutMs: connectTimeoutMs })
+    const connecting = connectClient({ socketPath, token, timeoutMs: connectTimeoutMs })
+    // Losing the race to a dead helper leaves this retrying in the background.
+    connecting.catch(() => {})
+    const client = await (helperExited ? Promise.race([connecting, helperExited.promise]) : connecting)
     return {
       client,
       async close() {
@@ -326,6 +342,59 @@ export async function startPrivilegedHelper(options: LaunchOptions): Promise<Pri
     }
     catch {}
     throw error
+  }
+  finally {
+    helperExited?.stop()
+  }
+}
+
+/**
+ * Fails as soon as the elevated helper is gone, with the error it left behind.
+ *
+ * Without this, a helper that refused to start on Windows only shows up as the
+ * pipe never appearing, after the whole connect timeout.
+ */
+function watchWindowsHelper(pid: number, errorFile: string): { promise: Promise<never>, stop: () => void } {
+  let timer: ReturnType<typeof setInterval> | undefined
+
+  const promise = new Promise<never>((_, reject) => {
+    timer = setInterval(() => {
+      if (isProcessRunning(pid))
+        return
+
+      clearInterval(timer)
+      let detail = ''
+      try {
+        detail = readFileSync(errorFile, 'utf8').trim().slice(-4096)
+      }
+      catch {}
+      reject(new Error(`privileged helper exited before accepting connections.${detail ? ` ${detail}` : ' No diagnostic output from the helper.'}`))
+    }, 250)
+  })
+
+  return {
+    promise,
+    stop() {
+      clearInterval(timer)
+      try {
+        rmSync(errorFile, { force: true })
+      }
+      catch {}
+    },
+  }
+}
+
+/**
+ * The elevated helper cannot be signalled from a non-elevated process, so
+ * `kill(pid, 0)` reports EPERM while it runs; only ESRCH means it is gone.
+ */
+function isProcessRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  }
+  catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH'
   }
 }
 
